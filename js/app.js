@@ -2,8 +2,9 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "4.6.4";
+  const APP_VERSION = "4.6.5";
   const CHANGELOG = [
+    { v: "4.6.5", items: ["修复横滑到边界松手时课表跳闪"] },
     { v: "4.6.4", items: ["减少滑动切日时的布局计算，降低触屏滚动和弹层动画的绘制开销"] },
     { v: "4.6.3", items: ["再次打开优先读取本地课表，后台更新不打断编辑", "减少启动和每分钟重复绘制"] },
     { v: "4.6.2", items: ["弹层打开时主内容改用位移代替整屏缩放（原来打开面板会出现近一秒的卡顿）"] },
@@ -2179,7 +2180,7 @@
       renderAll(); buzz(9);
     };
 
-    let sx = 0, sy = 0, down = false, engaged = false, suppress = false;
+    let startTime = 0, sx = 0, sy = 0, down = false, engaged = false, suppress = false;
     let baseView = null, out = null, dual = false, dir0 = 0, newStart = 0, oldEnd = 0;
     let hist = [], vx = 0, dim = 0, lastX = 0, slideStop = null;
 
@@ -2212,7 +2213,7 @@
       engaged = true; suppress = true;
       baseView = viewEl();
       dim = main.clientWidth;
-      hist = [{ p: 0, t: performance.now() }];
+      hist = [{ p: 0, t: startTime }];
       vx = 0; lastX = 0;
       dir0 = d;
       baseView.classList.remove("slide-r", "slide-l", "view-anim");
@@ -2256,20 +2257,20 @@
         if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
         engage(dx < 0 ? 1 : -1);
       }
-      lastX = dx;
-      track(dx, performance.now());
+      // 回弹必须接续屏幕上的实际位移和速度。
+      let d = dx;
       if (dual) {
         // 两张页面 1:1 跟手；拖过一屏之后才开始有阻力
-        let d = dx;
         if (Math.abs(d) > dim) d = Math.sign(d) * (dim + M.rubberband(Math.abs(d) - dim, dim, .4));
         out.style.transform = "translateX(" + d + "px)";
         baseView.style.transform = "translateX(" + (newStart + d) + "px)";
       } else {
-        let d = dx;
         if ((d > 0 && !canPrev()) || (d < 0 && !canNext())) d = Math.sign(d) * M.rubberband(Math.abs(d), dim, .55);
         baseView.style.transform = "translateX(" + d + "px)";
         baseView.style.opacity = String(Math.max(0.6, 1 - Math.abs(d) / (dim * 1.6)));
       }
+      lastX = d;
+      track(d, performance.now());
     };
 
     const onUp = () => {
@@ -2278,14 +2279,14 @@
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       if (!engaged) return;
-      const dx = lastX, v = vx;
+      const dx = lastX, v = performance.now() - hist[hist.length - 1].t > 90 ? 0 : vx;
       const instant = M.reduced();
 
       if (!dual) {
         // 已经到头：只把当前页弹回去
         if (instant) { resetLayers(); return; }
         slideStop = M.springBy(0.36, 0.08, {
-          from: dx, to: 0, velocity: v,
+          from: dx, to: 0, velocity: 0,
           onUpdate: function (val) {
             baseView.style.transform = "translateX(" + val + "px)";
             baseView.style.opacity = String(Math.max(0.6, 1 - Math.abs(val) / (dim * 1.6)));
@@ -2321,6 +2322,7 @@
       if (busy() || e.button === 2) return;
       if (e.target.closest(".gridwrap")) return;
       if (slideStop || out) resetLayers();   // 上一段落位还没走完：先归位，再开始新的手势
+      startTime = performance.now();
       sx = e.clientX; sy = e.clientY; down = true; engaged = false; suppress = false;
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
