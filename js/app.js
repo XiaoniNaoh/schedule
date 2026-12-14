@@ -2,8 +2,9 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "4.6.2";
+  const APP_VERSION = "4.6.3";
   const CHANGELOG = [
+    { v: "4.6.3", items: ["再次打开优先读取本地课表，后台更新不打断编辑", "减少启动和每分钟重复绘制"] },
     { v: "4.6.2", items: ["弹层打开时主内容改用位移代替整屏缩放（原来打开面板会出现近一秒的卡顿）"] },
     { v: "4.6.1", items: [
       "移动端流畅度优化：把一直在重绘的呼吸光影改成只动透明度，动画一个没少",
@@ -776,7 +777,9 @@
   }
 
   /* ---------- day view ---------- */
+  let refreshDay;
   function renderDay() {
+    refreshDay = null;
     const box = $("#dayView");
     const date = dateOf(state.week, state.day);
     const evs = eventsForDate(date, state.week);
@@ -834,6 +837,26 @@
     });
     const nowMin = now.getHours() * 60 + now.getMinutes();
 
+    // 跨过上下课或课间边界才需要重新排列卡片。
+    const updates = [];
+    if (isTodayDate) {
+      const boundaries = items.flatMap(it => [it.startAt, it.endAt])
+        .concat(brks.flatMap(b => [parseTimeOn(date, fromMin(b.start)), parseTimeOn(date, fromMin(b.end))]));
+      const until = Math.min(...boundaries.filter(t => t > now));
+      refreshDay = time => {
+        if (time < now || time >= until) {
+          quietRender = true;
+          renderDay();
+          quietRender = false;
+          return;
+        }
+        box.querySelector(".nowline .t").textContent = "现在 " + clock();
+        updates.forEach(update => update(time));
+        for (const el of box.querySelectorAll("[data-break-end]")) {
+          el.textContent = fmtGap(+el.dataset.breakEnd - time.getHours() * 60 - time.getMinutes(), true);
+        }
+      };
+    }
     let insertedNowLine = false;
     let pendingBrk = null;   // 上一张卡之后要插的课间标尺（等下一轮再插，好安排「现在」的位置）
     const addNowLine = () => {
@@ -919,7 +942,7 @@
       if (nextBk) {
         const p = bkPoints(nextBk, nowMin);
         brkLine = p.live
-          ? `<div class="bk live"><span class="brk-dot"></span>${p.label} · 还剩 ${fmtGap(p.left, true)} · ${fromMin(nextBk.end)} 上课</div>`
+          ? `<div class="bk live"><span class="brk-dot"></span>${p.label} · 还剩 <span data-break-end="${nextBk.end}">${fmtGap(p.left, true)}</span> · ${fromMin(nextBk.end)} 上课</div>`
           : `<div class="bk">${p.label} ${fromMin(nextBk.start)} – ${fromMin(nextBk.end)} · ${fmtGap(nextBk.minutes)}</div>`;
       }
 
@@ -951,6 +974,14 @@
            ${brkLine}
            ${wbk}
          </div>`;
+      if (isNext) updates.push(time => {
+        const mins = Math.round((startAt - time) / 60000);
+        card.querySelector(".chip").textContent = mins <= 1 ? "即将开始" : mins + " 分钟后";
+      });
+      if (isNow) updates.push(time => {
+        card.querySelector(".info > .live").lastChild.nodeValue = "进行中 · 还剩 " + Math.round((endAt - time) / 60000) + " 分钟";
+        card.querySelector(".progress i").style.setProperty("--p", ((time - startAt) / (endAt - startAt) * 100).toFixed(1) + "%");
+      });
       card.onclick = () => openDetail(ev);
       box.appendChild(card);
       if (brkAfter.has(it)) pendingBrk = brkAfter.get(it);
@@ -1118,7 +1149,7 @@
     el.className = "brk" + (live ? " live" : "");
     const left = live ? Math.max(0, bk.end - nowMin) : 0;
     el.innerHTML = live
-      ? `<span class="brk-dot"></span><span class="brk-t">${label} · 还剩 ${fmtGap(left, true)}${nextIt ? " · " + nextIt.p1t.start + " 上课" : ""}</span>`
+      ? `<span class="brk-dot"></span><span class="brk-t">${label} · 还剩 <span data-break-end="${bk.end}">${fmtGap(left, true)}</span>${nextIt ? " · " + nextIt.p1t.start + " 上课" : ""}</span>`
       : `<span class="brk-t">${label} ${fmtGap(bk.minutes)}</span>`;
     return el;
   }
@@ -2510,33 +2541,43 @@
     $$(".sheet").forEach(wireSheetDrag);
     wireTicketDrag($("#ticketModal"));
 
+    quietRender = true;
     renderTop(); renderAll(); initUpdate();
 
-    let lastTickMin = -1;
-    const tick = (first) => {
-      // 界面上所有文案都是分钟级的（"还剩 65 分钟"、"现在 10:20"），
-      // 同一分钟内不必重建 DOM —— 每 30 秒整块重排是手机上可感知的一次顿。
-      const m = nowD().getMinutes();
-      if (!first && m === lastTickMin) return;
-      lastTickMin = m;
+    let lastTick = nowD();
+    const tick = () => {
+      const time = nowD();
+      if (gestureActive || Math.floor(+time / 60000) === Math.floor(+lastTick / 60000)) return;
+      const previous = lastTick;
+      lastTick = time;
       $("#brandTerm").textContent = `${greeting()} · 现在 ${clock()}`;
+      if (ymd(previous) !== ymd(time)) {
+        if (ymd(dateOf(state.week, state.day)) === ymd(previous)) {
+          state.week = clampWeek(weekOf(time));
+          state.day = !settings.showWeekend && weekday(time) > 5 ? 1 : weekday(time);
+        }
+        quietRender = true;
+        renderAll();
+        return;
+      }
       renderSummary();
-      // 首帧刚渲染过，不必再重建一次 DOM（否则会把入场动画吞掉）
-      if (!first && !gestureActive && state.view === "day" && dayDiff(dateOf(state.week, state.day), nowD()) === 0) { quietRender = true; renderDay(); quietRender = false; }
+      if (state.view === "day" && refreshDay) refreshDay(time);
     };
     setInterval(() => { tick(); scheduleCheck(); }, 30000);
-    tick(true); scheduleCheck();
+    scheduleCheck();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); renderWeekBar(); scheduleCheck(); } });
 
     if ("serviceWorker" in navigator && location.protocol !== "file:") {
-      if (navigator.serviceWorker.controller) {
-        let refreshed = false;
-        navigator.serviceWorker.addEventListener("controllerchange", () => {
-          if (refreshed) return; refreshed = true; location.reload();
-        });
-      }
       navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
-        .then((reg) => { try { reg.update(); } catch (e) {} })
+        .then(reg => {
+          const notify = () => {
+            if (reg.waiting && reg.active) toast("新版已下载，关闭所有课表页面后重开即可更新");
+          };
+          notify();
+          const watch = () => reg.installing?.addEventListener("statechange", notify);
+          watch();
+          reg.addEventListener("updatefound", watch);
+        })
         .catch(() => {});
     }
   }

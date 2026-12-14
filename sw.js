@@ -1,8 +1,7 @@
 /* 我的课表 · Service Worker —— 离线缓存 */
-const VERSION = "v4.19.1";
+const VERSION = "v4.20.0";
 const CACHE = "course-schedule-" + VERSION;
 const ASSETS = [
-  "./",
   "./index.html",
   "./css/style.css",
   "./js/motion.js",
@@ -19,50 +18,32 @@ const ASSETS = [
   "./icons/icon-maskable-512.png",
 ];
 
-self.addEventListener("install", (e) => {
-  e.waitUntil(
-    caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting())
-  );
+// 每次发布（包括只改课表数据）都要更新 VERSION。完整安装后等旧页面关闭。
+const files = new Set(ASSETS.map(path => new URL(path, self.registration.scope).href));
+self.addEventListener("install", e => {
+  e.waitUntil(caches.open(CACHE).then(cache =>
+    cache.addAll([...files].map(url => new Request(url, { cache: "reload" })))
+  ));
 });
 
-self.addEventListener("activate", (e) => {
-  e.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
-  );
+self.addEventListener("activate", e => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(
+    keys.filter(k => k.startsWith("course-schedule-") && k !== CACHE).map(k => caches.delete(k))
+  )));
 });
 
-// 代码/数据/页面：网络优先（保证更新即时生效），离线时回退缓存
-// 其它静态资源（css/图标）：缓存优先
-const isCode = (url) => /\.(js|html|webmanifest)$/.test(url.pathname) || url.pathname.endsWith("/");
-
-self.addEventListener("fetch", (e) => {
+self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin !== location.origin) return;
-
-  if (req.mode === "navigate" || isCode(url)) {
-    e.respondWith(
-      fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
-        return res;
-      }).catch(() => caches.match(req).then((hit) => hit || caches.match("./index.html")))
-    );
-    return;
+  if (req.mode === "navigate") {
+    url.search = "";
+    url.hash = "";
+    if (url.href === self.registration.scope) url.pathname += "index.html";
   }
-  e.respondWith(
-    caches.match(req).then((hit) => {
-      if (hit) return hit;
-      return fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
-        return res;
-      }).catch(() => caches.match("./index.html"));
-    })
-  );
+  if (!files.has(url.href)) return;
+  e.respondWith(caches.match(url.href, { cacheName: CACHE }).catch(() => null)
+    .then(hit => hit || fetch(req)));
 });
 
 self.addEventListener("notificationclick", (e) => {
