@@ -2,8 +2,9 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "4.6.3";
+  const APP_VERSION = "4.6.4";
   const CHANGELOG = [
+    { v: "4.6.4", items: ["减少滑动切日时的布局计算，降低触屏滚动和弹层动画的绘制开销"] },
     { v: "4.6.3", items: ["再次打开优先读取本地课表，后台更新不打断编辑", "减少启动和每分钟重复绘制"] },
     { v: "4.6.2", items: ["弹层打开时主内容改用位移代替整屏缩放（原来打开面板会出现近一秒的卡顿）"] },
     { v: "4.6.1", items: [
@@ -630,13 +631,14 @@
     }
     const fromX = liveX == null ? st.x : liveX;
     const fromW = st.w == null ? (toW == null ? el.offsetWidth : toW) : st.w;
+    if (fromX === x && fromW === toW && !liveV) return;
     st.x = fromX; st.w = fromW;
     const spX = M.springBy(0.34, 0, {
       from: fromX, to: x, velocity: liveV,
       onUpdate: function (v) { st.x = v; el.style.transform = "translateX(" + v + "px)"; }
     });
     st.stopX = spX.stop;
-    if (toW != null) {
+    if (toW != null && fromW !== toW) {
       const spW = M.springBy(0.34, 0, {
         from: fromW, to: toW, velocity: 0,
         onUpdate: function (v) { st.w = v; el.style.width = v + "px"; }
@@ -1360,7 +1362,7 @@
     $$("#viewSwitch button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
     const shown = state.view === "day" ? $("#dayView") : $("#weekView");
     shown.classList.remove("view-anim", "slide-r", "slide-l");
-    void shown.offsetWidth;
+    if (changed || navAnim) void shown.offsetWidth;
     if (changed) shown.classList.add("view-anim");
     else if (navAnim) shown.classList.add(dir > 0 ? "slide-r" : "slide-l");
     requestAnimationFrame(() => { positionIndicator(); positionDayInd(); });
@@ -2223,7 +2225,9 @@
       const gw = baseView.querySelector(".gridwrap");
       const curScroll = gw ? gw.scrollLeft : 0;
       const W = parent.clientWidth;
-      out = baseView.cloneNode(true);
+      // 旧页只展示到松手，直接移走现有节点，避免深拷贝整张课表。
+      out = baseView.cloneNode(false);
+      out.append(...baseView.childNodes);
       out.removeAttribute("id");
       out.classList.remove("slide-r", "slide-l", "view-anim", "sliding");
       out.setAttribute("aria-hidden", "true");
@@ -2242,7 +2246,6 @@
       step(d);                              // 动作已经开始，页面随之渲染（标签也一起跟过去）
       quietRender = false;
       baseView.style.transform = "translateX(" + newStart + "px)";
-      void parent.offsetWidth;              // 让起点先落地，再从那里驱动
       dual = true;
     };
 

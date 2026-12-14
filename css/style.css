@@ -208,7 +208,7 @@ main { position: relative; }
 /* 只有手势滑动期间才提示 GPU 分层，平时不留 will-change */
 #dayView.sliding, #weekView.sliding, .sheet.moving, .ticket-modal .tk2.moving { will-change: transform; }
 
-html.dragging, html.dragging * {
+html.dragging main, html.dragging main * {
   user-select: none !important; -webkit-user-select: none !important;
   -webkit-touch-callout: none; cursor: grabbing;
 }
@@ -1416,4 +1416,14 @@ html[data-intensity="min"] .holi-swap { box-shadow: none !important; }
   .grid .blk.now { background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 78%, #05070c)); }
   .toast { background: color-mix(in srgb, #262d38 92%, var(--surface)); }
   .demo-badge { color: #e0aa63; background: #2b2417; }
+}
+
+/* 触屏滚动和弹层位移时避免逐帧采样背后的课表。 */
+@media (pointer: coarse) {
+  .stickyhead, .sheet.show {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .stickyhead { background: var(--bg); }
+  .sheet.show { background: var(--surface); }
 }
